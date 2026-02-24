@@ -1,0 +1,114 @@
+---
+# ==============================================================================
+# Project Settings
+# ==============================================================================
+project_name: patient-management
+project_base_path: "{{ playbook_dir }}/.."
+
+# ==============================================================================
+# AWS Settings
+# ==============================================================================
+aws_region: us-east-1
+aws_account_id: "{{ lookup('env', 'AWS_ACCOUNT_ID') | default('000000000000', true) }}"
+
+# VPC
+vpc_cidr: "10.0.0.0/16"
+vpc_name: "PatientManagementVPC"
+vpc_max_azs: 2
+
+# ==============================================================================
+# RDS PostgreSQL Settings
+# ==============================================================================
+rds_engine_version: "17.2"
+rds_instance_class: db.t3.micro
+rds_allocated_storage: 20
+rds_master_username: admin_user
+rds_master_password: "{{ lookup('env', 'RDS_MASTER_PASSWORD') | default('ChangeMe123!', true) }}"
+
+rds_databases:
+  - name: AuthServiceDB
+    db_name: auth-service-db
+  - name: PatientServiceDB
+    db_name: patient-service-db
+
+# ==============================================================================
+# MSK Kafka Settings
+# ==============================================================================
+kafka_version: "2.8.0"
+kafka_instance_type: kafka.m5.xlarge
+kafka_broker_count: 1
+kafka_cluster_name: kafka-cluster
+
+# Local Kafka / Zookeeper (for docker-compose)
+zookeeper_port: 2181
+kafka_port: 9092
+
+# ==============================================================================
+# ECS Settings
+# ==============================================================================
+ecs_cluster_name: PatientManagementCluster
+ecs_cloudmap_namespace: patient-management.local
+ecs_task_cpu: 256
+ecs_task_memory: 512
+ecs_desired_count: 1
+
+# ==============================================================================
+# Service Definitions
+# ==============================================================================
+jwt_secret: "Y2hhVEc3aHJnb0hYTzMyZ2ZqVkpiZ1RkZG93YWxrUkM="
+
+services:
+  - name: auth-service
+    image: auth-service
+    ports:
+      - 4005
+    has_database: true
+    db_name: auth-service-db
+    additional_env:
+      JWT_SECRET: "{{ jwt_secret }}"
+
+  - name: billing-service
+    image: billing-service
+    ports:
+      - 4001
+      - 9001
+    has_database: false
+    additional_env: {}
+
+  - name: analytics-service
+    image: analytics-service
+    ports:
+      - 4002
+    has_database: false
+    additional_env: {}
+
+  - name: patient-service
+    image: patient-service
+    ports:
+      - 4000
+    has_database: true
+    db_name: patient-service-db
+    additional_env:
+      BILLING_SERVICE_ADDRESS: billing-service
+      BILLING_SERVICE_GRPC_PORT: "9001"
+
+  - name: api-gateway
+    image: api-gateway
+    ports:
+      - 4004
+    has_database: false
+    is_gateway: true
+    additional_env:
+      SPRING_PROFILES_ACTIVE: prod
+      AUTH_SERVICE_URL: "http://auth-service:4005"
+
+# ==============================================================================
+# ECR Settings
+# ==============================================================================
+ecr_repository_prefix: "{{ project_name }}"
+
+# ==============================================================================
+# CloudWatch Logs
+# ==============================================================================
+log_retention_days: 1
+log_group_prefix: /ecs

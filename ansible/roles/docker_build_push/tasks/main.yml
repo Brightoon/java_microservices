@@ -1,0 +1,49 @@
+---
+# ==============================================================================
+# Build Docker Images and Push to ECR
+# ==============================================================================
+
+- name: Create ECR repositories
+  community.aws.ecs_ecr:
+    name: "{{ ecr_repository_prefix }}/{{ item.name }}"
+    region: "{{ aws_region }}"
+    state: present
+    image_tag_mutability: mutable
+  loop: "{{ services }}"
+  register: ecr_repos
+
+- name: Log in to ECR
+  ansible.builtin.shell:
+    cmd: >
+      aws ecr get-login-password --region {{ aws_region }}
+      | docker login --username AWS --password-stdin
+      {{ aws_account_id }}.dkr.ecr.{{ aws_region }}.amazonaws.com
+  changed_when: false
+
+- name: Build Docker images
+  community.docker.docker_image:
+    name: "{{ item.name }}"
+    tag: latest
+    source: build
+    build:
+      path: "{{ project_base_path }}/{{ item.name }}"
+      dockerfile: Dockerfile
+      pull: true
+    state: present
+  loop: "{{ services }}"
+
+- name: Tag Docker images for ECR
+  ansible.builtin.command:
+    cmd: >
+      docker tag {{ item.name }}:latest
+      {{ aws_account_id }}.dkr.ecr.{{ aws_region }}.amazonaws.com/{{ ecr_repository_prefix }}/{{ item.name }}:latest
+  loop: "{{ services }}"
+  changed_when: true
+
+- name: Push Docker images to ECR
+  ansible.builtin.command:
+    cmd: >
+      docker push
+      {{ aws_account_id }}.dkr.ecr.{{ aws_region }}.amazonaws.com/{{ ecr_repository_prefix }}/{{ item.name }}:latest
+  loop: "{{ services }}"
+  changed_when: true

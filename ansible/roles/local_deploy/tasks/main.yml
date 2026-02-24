@@ -1,0 +1,44 @@
+---
+# ==============================================================================
+# Local Development Deployment with Docker Compose
+# ==============================================================================
+
+- name: Build Docker images locally
+  community.docker.docker_image:
+    name: "{{ item.name }}"
+    tag: latest
+    source: build
+    build:
+      path: "{{ project_base_path }}/{{ item.name }}"
+      dockerfile: Dockerfile
+      pull: true
+    state: present
+  loop: "{{ services }}"
+
+- name: Template docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ project_base_path }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Start services with Docker Compose
+  ansible.builtin.command:
+    cmd: docker compose up -d
+    chdir: "{{ project_base_path }}"
+  changed_when: true
+
+- name: Wait for services to be healthy
+  ansible.builtin.pause:
+    seconds: 30
+    prompt: "Waiting for all services to start..."
+
+- name: Display running containers
+  ansible.builtin.command:
+    cmd: docker compose ps
+    chdir: "{{ project_base_path }}"
+  register: compose_ps
+  changed_when: false
+
+- name: Show service status
+  ansible.builtin.debug:
+    var: compose_ps.stdout_lines

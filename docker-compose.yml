@@ -1,0 +1,156 @@
+version: "3.8"
+
+services:
+  # ===========================================================================
+  # Infrastructure
+  # ===========================================================================
+  postgres:
+    image: postgres:17
+    container_name: postgres
+    environment:
+      POSTGRES_USER: "admin_user"
+      POSTGRES_PASSWORD: "ChangeMe123!"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - patient-management
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: "2181"
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    healthcheck:
+      test: ["CMD-SHELL", "echo ruok | nc localhost 2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - patient-management
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: "zookeeper:2181"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - patient-management
+
+  # ===========================================================================
+  # Microservices
+  # ===========================================================================
+  auth-service:
+    image: auth-service:latest
+    container_name: auth-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/auth_service_db"
+      SPRING_DATASOURCE_USERNAME: "admin_user"
+      SPRING_DATASOURCE_PASSWORD: "ChangeMe123!"
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      SPRING_SQL_INIT_MODE: always
+      SPRING_DATASOURCE_HIKARI_INITIALIZATION_FAIL_TIMEOUT: "60000"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+      JWT_SECRET: "Y2hhVEc3aHJnb0hYTzMyZ2ZqVkpiZ1RkZG93YWxrUkM="
+    ports:
+      - "4005:4005"
+    networks:
+      - patient-management
+
+  billing-service:
+    image: billing-service:latest
+    container_name: billing-service
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+    ports:
+      - "4001:4001"
+      - "9001:9001"
+    networks:
+      - patient-management
+
+  analytics-service:
+    image: analytics-service:latest
+    container_name: analytics-service
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+    ports:
+      - "4002:4002"
+    networks:
+      - patient-management
+
+  patient-service:
+    image: patient-service:latest
+    container_name: patient-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      billing-service:
+        condition: service_started
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/patient_service_db"
+      SPRING_DATASOURCE_USERNAME: "admin_user"
+      SPRING_DATASOURCE_PASSWORD: "ChangeMe123!"
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      SPRING_SQL_INIT_MODE: always
+      SPRING_DATASOURCE_HIKARI_INITIALIZATION_FAIL_TIMEOUT: "60000"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+      BILLING_SERVICE_ADDRESS: billing-service
+      BILLING_SERVICE_GRPC_PORT: "9001"
+    ports:
+      - "4000:4000"
+    networks:
+      - patient-management
+
+  api-gateway:
+    image: api-gateway:latest
+    container_name: api-gateway
+    depends_on:
+      auth-service:
+        condition: service_started
+      patient-service:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      AUTH_SERVICE_URL: "http://auth-service:4005"
+    ports:
+      - "4004:4004"
+    networks:
+      - patient-management
+
+volumes:
+  postgres_data:
+
+networks:
+  patient-management:
+    driver: bridge

@@ -1,0 +1,37 @@
+---
+# ==============================================================================
+# Local Infrastructure Deployment (Low Memory Mode)
+# Starts ONLY Postgres, Zookeeper, and Kafka in Docker
+# ==============================================================================
+
+- name: Template docker-compose.yml
+  ansible.builtin.template:
+    src: ../local_deploy/templates/docker-compose.yml.j2
+    dest: "{{ project_base_path }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Display note for low-spec deployments
+  ansible.builtin.debug:
+    msg: "Starting only Postgres, Zookeeper, and Kafka. You must run the Spring Boot apps natively via Maven to save memory."
+
+- name: Start infrastructure services with Docker Compose
+  ansible.builtin.command:
+    cmd: docker compose up -d postgres zookeeper kafka
+    chdir: "{{ project_base_path }}"
+  changed_when: true
+
+- name: Wait for infrastructure services to be healthy
+  ansible.builtin.pause:
+    seconds: 15
+    prompt: "Waiting for Postgres and Kafka to start..."
+
+- name: Display running containers
+  ansible.builtin.command:
+    cmd: docker compose ps
+    chdir: "{{ project_base_path }}"
+  register: compose_ps
+  changed_when: false
+
+- name: Show service status
+  ansible.builtin.debug:
+    var: compose_ps.stdout_lines

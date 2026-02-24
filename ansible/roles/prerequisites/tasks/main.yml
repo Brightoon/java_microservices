@@ -1,0 +1,40 @@
+---
+- name: Update pacman cache
+  community.general.pacman:
+    update_cache: true
+
+- name: Install required packages via pacman
+  community.general.pacman:
+    name:
+      - docker
+      - docker-compose
+      - python-boto3
+      - python-botocore
+      - python-docker
+      - curl
+      - unzip
+    state: present
+
+- name: Ensure Docker service is running and enabled
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Add current user to docker group
+  ansible.builtin.user:
+    name: "{{ lookup('env', 'USER') }}"
+    groups: docker
+    append: true
+
+- name: Install AWS CLI v2
+  ansible.builtin.shell: |
+    if ! command -v aws &> /dev/null; then
+      curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
+      unzip -o /tmp/awscliv2.zip -d /tmp
+      /tmp/aws/install
+      rm -rf /tmp/awscliv2.zip /tmp/aws
+    fi
+  args:
+    creates: /usr/local/bin/aws
+  changed_when: false

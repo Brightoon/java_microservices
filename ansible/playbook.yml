@@ -1,0 +1,56 @@
+---
+# =============================================================================
+# Patient Management Microservices — Ansible Playbook
+# =============================================================================
+# Usage:
+#   Full AWS deployment:
+#     ansible-playbook playbook.yml -i inventory/hosts.yml
+#
+#   Individual phases:
+#     ansible-playbook playbook.yml -i inventory/hosts.yml --tags prerequisites
+#     ansible-playbook playbook.yml -i inventory/hosts.yml --tags aws_infra
+#     ansible-playbook playbook.yml -i inventory/hosts.yml --tags docker_build_push
+#     ansible-playbook playbook.yml -i inventory/hosts.yml --tags aws_deploy
+#
+#   Local development (Docker Compose):
+#     ansible-playbook playbook.yml -i inventory/hosts.yml --tags local_deploy
+# =============================================================================
+
+- name: Install prerequisites
+  hosts: all
+  become: true
+  tags: [prerequisites]
+  roles:
+    - prerequisites
+
+- name: Provision AWS infrastructure
+  hosts: aws_deployers
+  tags: [aws_infra]
+  roles:
+    - aws_infra
+
+- name: Build and push Docker images to ECR
+  hosts: aws_deployers
+  tags: [docker_build_push]
+  roles:
+    - docker_build_push
+
+- name: Deploy services to AWS ECS
+  hosts: aws_deployers
+  tags: [aws_deploy]
+  roles:
+    - aws_deploy
+
+- name: Deploy locally with Docker Compose (Full Stack)
+  hosts: local_deployers
+  become: true
+  tags: [local_deploy]
+  roles:
+    - local_deploy
+
+- name: Deploy only local infrastructure (Low-spec/Memory saving)
+  hosts: local_deployers
+  become: true
+  tags: [local_infra]
+  roles:
+    - local_infra

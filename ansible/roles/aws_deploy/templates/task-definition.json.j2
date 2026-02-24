@@ -1,0 +1,43 @@
+{
+  "family": "{{ service_name }}-task",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "{{ ecs_task_cpu }}",
+  "memory": "{{ ecs_task_memory }}",
+  "executionRoleArn": "{{ ecs_execution_role_arn }}",
+  "taskRoleArn": "{{ ecs_task_role_arn }}",
+  "containerDefinitions": [
+    {
+      "name": "{{ service_name }}",
+      "image": "{{ aws_account_id }}.dkr.ecr.{{ aws_region }}.amazonaws.com/{{ ecr_repository_prefix }}/{{ service_name }}:latest",
+      "essential": true,
+      "portMappings": [
+{% for port in service_ports %}
+        {
+          "containerPort": {{ port }},
+          "hostPort": {{ port }},
+          "protocol": "tcp"
+        }{% if not loop.last %},{% endif %}
+
+{% endfor %}
+      ],
+      "environment": [
+{% for key, value in service_env_vars.items() %}
+        {
+          "name": "{{ key }}",
+          "value": "{{ value }}"
+        }{% if not loop.last %},{% endif %}
+
+{% endfor %}
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "{{ log_group_prefix }}/{{ service_name }}",
+          "awslogs-region": "{{ aws_region }}",
+          "awslogs-stream-prefix": "{{ service_name }}"
+        }
+      }
+    }
+  ]
+}

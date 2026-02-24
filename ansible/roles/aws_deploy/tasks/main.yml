@@ -1,0 +1,174 @@
+---
+# ==============================================================================
+# Deploy Services to AWS ECS Fargate
+# ==============================================================================
+
+# --- IAM Roles for ECS ---
+- name: Create ECS task execution role
+  amazon.aws.iam_role:
+    name: "{{ project_name }}-ecs-execution-role"
+    assume_role_policy_document: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      }
+    managed_policies:
+      - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+    region: "{{ aws_region }}"
+    state: present
+  register: ecs_execution_role
+
+- name: Create ECS task role
+  amazon.aws.iam_role:
+    name: "{{ project_name }}-ecs-task-role"
+    assume_role_policy_document: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      }
+    region: "{{ aws_region }}"
+    state: present
+  register: ecs_task_role
+
+# --- CloudWatch Log Groups ---
+- name: Create CloudWatch log groups
+  amazon.aws.cloudwatchlogs_log_group:
+    log_group_name: "{{ log_group_prefix }}/{{ item.name }}"
+    retention: "{{ log_retention_days }}"
+    region: "{{ aws_region }}"
+    state: present
+  loop: "{{ services }}"
+
+# --- Build environment variables per service ---
+- name: Build environment variables for each service
+  ansible.builtin.set_fact:
+    service_env_maps: >-
+      {{
+        service_env_maps | default({}) | combine({
+          item.name: (
+            {
+              'SPRING_KAFKA_BOOTSTRAP_SERVERS': infra_outputs.kafka_bootstrap_servers | default('')
+            }
+            | combine(
+              (item.has_database | default(false)) | ternary(
+                {
+                  'SPRING_DATASOURCE_URL': 'jdbc:postgresql://' ~ (infra_outputs.rds_endpoints[item.db_name | default('')].address | default('localhost')) ~ ':' ~ (infra_outputs.rds_endpoints[item.db_name | default('')].port | default('5432')) ~ '/' ~ (item.db_name | default('') | replace('-', '_')),
+                  'SPRING_DATASOURCE_USERNAME': rds_master_username,
+                  'SPRING_DATASOURCE_PASSWORD': rds_master_password,
+                  'SPRING_JPA_HIBERNATE_DDL_AUTO': 'update',
+                  'SPRING_SQL_INIT_MODE': 'always',
+                  'SPRING_DATASOURCE_HIKARI_INITIALIZATION_FAIL_TIMEOUT': '60000'
+                },
+                {}
+              )
+            )
+            | combine(item.additional_env | default({}))
+          )
+        })
+      }}
+  loop: "{{ services }}"
+
+# --- Register ECS Task Definitions ---
+- name: Template task definitions
+  ansible.builtin.template:
+    src: task-definition.json.j2
+    dest: "/tmp/{{ item.name }}-task-definition.json"
+    mode: "0644"
+  vars:
+    service_name: "{{ item.name }}"
+    service_ports: "{{ item.ports }}"
+    service_env_vars: "{{ service_env_maps[item.name] }}"
+    ecs_execution_role_arn: "{{ ecs_execution_role.iam_role.arn }}"
+    ecs_task_role_arn: "{{ ecs_task_role.iam_role.arn }}"
+  loop: "{{ services }}"
+
+- name: Register ECS task definitions
+  ansible.builtin.command:
+    cmd: >
+      aws ecs register-task-definition
+        --cli-input-json file:///tmp/{{ item.name }}-task-definition.json
+        --region {{ aws_region }}
+  loop: "{{ services }}"
+  changed_when: true
+
+# --- Create ECS Services ---
+# Deploy non-gateway services first (auth -> billing -> analytics -> patient)
+- name: Create ECS Fargate services (backend)
+  ansible.builtin.command:
+    cmd: >
+      aws ecs create-service
+        --cluster {{ ecs_cluster_name }}
+        --service-name {{ item.name }}
+        --task-definition {{ item.name }}-task
+        --desired-count {{ ecs_desired_count }}
+        --launch-type FARGATE
+        --network-configuration '{
+          "awsvpcConfiguration": {
+            "subnets": {{ infra_outputs.private_subnet_ids | to_json }},
+            "securityGroups": ["{{ infra_outputs.ecs_sg_id }}"],
+            "assignPublicIp": "DISABLED"
+          }
+        }'
+        --region {{ aws_region }}
+  loop: "{{ services | rejectattr('is_gateway', 'defined') | list }}"
+  register: backend_services
+  changed_when: true
+  failed_when: backend_services.rc != 0 and 'already exists' not in (backend_services.stderr | default(''))
+  ignore_errors: true
+
+# Deploy API Gateway with ALB attachment
+- name: Create ECS Fargate service for API Gateway (with ALB)
+  ansible.builtin.command:
+    cmd: >
+      aws ecs create-service
+        --cluster {{ ecs_cluster_name }}
+        --service-name api-gateway
+        --task-definition api-gateway-task
+        --desired-count {{ ecs_desired_count }}
+        --launch-type FARGATE
+        --network-configuration '{
+          "awsvpcConfiguration": {
+            "subnets": {{ infra_outputs.private_subnet_ids | to_json }},
+            "securityGroups": ["{{ infra_outputs.ecs_sg_id }}"],
+            "assignPublicIp": "DISABLED"
+          }
+        }'
+        --load-balancers '[{
+          "targetGroupArn": "{{ infra_outputs.target_group_arn }}",
+          "containerName": "api-gateway",
+          "containerPort": 4004
+        }]'
+        --health-check-grace-period-seconds 60
+        --region {{ aws_region }}
+  register: gateway_service
+  changed_when: true
+  failed_when: gateway_service.rc != 0 and 'already exists' not in (gateway_service.stderr | default(''))
+  ignore_errors: true
+
+# --- Output the ALB DNS ---
+- name: Get ALB DNS name
+  ansible.builtin.command:
+    cmd: >
+      aws elbv2 describe-load-balancers
+        --names "{{ project_name }}-alb"
+        --query "LoadBalancers[0].DNSName"
+        --output text
+        --region {{ aws_region }}
+  register: alb_dns
+  changed_when: false
+
+- name: Display ALB endpoint
+  ansible.builtin.debug:
+    msg: "API Gateway is accessible at: http://{{ alb_dns.stdout }}"
