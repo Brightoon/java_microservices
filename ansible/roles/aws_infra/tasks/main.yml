@@ -1,10 +1,8 @@
----
-# ==============================================================================
+
 # AWS Infrastructure Provisioning
 # Mirrors the CDK LocalStack.java: VPC, RDS, MSK, ECS Cluster, ALB
-# ==============================================================================
 
-# --- VPC ---
+# VPC 
 - name: Create VPC
   amazon.aws.ec2_vpc_net:
     name: "{{ vpc_name }}"
@@ -67,6 +65,17 @@
     tags:
       Name: "{{ project_name }}-public-rt"
 
+- name: Check for existing Elastic IP
+  ansible.builtin.command:
+    cmd: >
+      aws ec2 describe-addresses
+        --region {{ aws_region }}
+        --filters "Name=tag:Name,Values={{ project_name }}-nat-eip"
+        --query "Addresses[0].AllocationId"
+        --output text
+  register: existing_eip
+  changed_when: false
+
 - name: Allocate Elastic IP for NAT Gateway
   amazon.aws.ec2_eip:
     region: "{{ aws_region }}"
@@ -74,12 +83,17 @@
     state: present
     tags:
       Name: "{{ project_name }}-nat-eip"
-  register: nat_eip
+  register: nat_eip_new
+  when: existing_eip.stdout == "None" or existing_eip.stdout | trim == ""
+
+- name: Set EIP allocation ID fact
+  ansible.builtin.set_fact:
+    nat_eip_allocation_id: "{{ nat_eip_new.allocation_id if (existing_eip.stdout == 'None' or existing_eip.stdout | trim == '') else existing_eip.stdout | trim }}"
 
 - name: Create NAT Gateway
   amazon.aws.ec2_vpc_nat_gateway:
     subnet_id: "{{ public_subnets.results[0].subnet.id }}"
-    allocation_id: "{{ nat_eip.allocation_id }}"
+    allocation_id: "{{ nat_eip_allocation_id }}"
     region: "{{ aws_region }}"
     state: present
     wait: true
@@ -98,7 +112,7 @@
     tags:
       Name: "{{ project_name }}-private-rt"
 
-# --- Security Groups ---
+# Security Groups
 - name: Create RDS security group
   amazon.aws.ec2_security_group:
     name: "{{ project_name }}-rds-sg"
@@ -152,7 +166,7 @@
       Project: "{{ project_name }}"
   register: alb_sg
 
-# --- RDS PostgreSQL Instances ---
+# RDS PostgreSQL Instances 
 - name: Create RDS subnet group
   amazon.aws.rds_subnet_group:
     name: "{{ project_name }}-rds-subnet-group"
@@ -192,7 +206,7 @@
   loop: "{{ rds_instances.results }}"
   when: item.endpoint is defined
 
-# --- MSK Kafka Cluster ---
+# MSK Kafka Cluster 
 - name: Create MSK Kafka cluster
   ansible.builtin.command:
     cmd: >
@@ -239,7 +253,7 @@
     kafka_bootstrap_servers: "{{ kafka_bootstrap_servers_result.stdout | default('') }}"
   when: kafka_bootstrap_servers_result is defined and kafka_bootstrap_servers_result.stdout is defined
 
-# --- ECS Cluster ---
+# ECS Cluster 
 - name: Create ECS cluster
   community.aws.ecs_cluster:
     name: "{{ ecs_cluster_name }}"
@@ -247,7 +261,7 @@
     state: present
   register: ecs_cluster
 
-# --- Cloud Map Namespace ---
+# Cloud Map Namespace
 - name: Create Cloud Map namespace for service discovery
   ansible.builtin.command:
     cmd: >
@@ -260,7 +274,7 @@
   failed_when: cloudmap_result.rc != 0 and 'NamespaceAlreadyExists' not in cloudmap_result.stderr
   ignore_errors: true
 
-# --- Application Load Balancer ---
+# Application Load Balancer
 - name: Create ALB for API Gateway
   amazon.aws.elb_application_lb:
     name: "{{ project_name }}-alb"

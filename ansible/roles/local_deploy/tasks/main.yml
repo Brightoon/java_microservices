@@ -1,7 +1,5 @@
----
-# ==============================================================================
+
 # Local Development Deployment with Docker Compose
-# ==============================================================================
 
 - name: Build Docker images locally
   community.docker.docker_image:

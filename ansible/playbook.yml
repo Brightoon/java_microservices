@@ -1,7 +1,4 @@
----
-# =============================================================================
 # Patient Management Microservices — Ansible Playbook
-# =============================================================================
 # Usage:
 #   Full AWS deployment:
 #     ansible-playbook playbook.yml -i inventory/hosts.yml
@@ -14,7 +11,6 @@
 #
 #   Local development (Docker Compose):
 #     ansible-playbook playbook.yml -i inventory/hosts.yml --tags local_deploy
-# =============================================================================
 
 - name: Install prerequisites
   hosts: all

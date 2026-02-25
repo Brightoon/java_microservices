@@ -1,8 +1,6 @@
----
-# ==============================================================================
+
 # Local Infrastructure Deployment (Low Memory Mode)
 # Starts ONLY Postgres, Zookeeper, and Kafka in Docker
-# ==============================================================================
 
 - name: Template docker-compose.yml
   ansible.builtin.template:

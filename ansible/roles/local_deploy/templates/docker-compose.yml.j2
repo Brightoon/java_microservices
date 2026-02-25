@@ -1,9 +1,7 @@
 version: "3.8"
 
 services:
-  # ===========================================================================
   # Infrastructure
-  # ===========================================================================
   postgres:
     image: postgres:17
     container_name: postgres
@@ -60,9 +58,7 @@ services:
     networks:
       - patient-management
 
-  # ===========================================================================
   # Microservices
-  # ===========================================================================
   auth-service:
     image: auth-service:latest
     container_name: auth-service

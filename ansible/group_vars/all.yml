@@ -1,13 +1,8 @@
----
-# ==============================================================================
 # Project Settings
-# ==============================================================================
 project_name: patient-management
 project_base_path: "{{ playbook_dir }}/.."
 
-# ==============================================================================
 # AWS Settings
-# ==============================================================================
 aws_region: us-east-1
 aws_account_id: "{{ lookup('env', 'AWS_ACCOUNT_ID') | default('000000000000', true) }}"
 
@@ -16,9 +11,7 @@ vpc_cidr: "10.0.0.0/16"
 vpc_name: "PatientManagementVPC"
 vpc_max_azs: 2
 
-# ==============================================================================
 # RDS PostgreSQL Settings
-# ==============================================================================
 rds_engine_version: "17.2"
 rds_instance_class: db.t3.micro
 rds_allocated_storage: 20
@@ -31,9 +24,7 @@ rds_databases:
   - name: PatientServiceDB
     db_name: patient-service-db
 
-# ==============================================================================
 # MSK Kafka Settings
-# ==============================================================================
 kafka_version: "2.8.0"
 kafka_instance_type: kafka.m5.xlarge
 kafka_broker_count: 1
@@ -43,18 +34,14 @@ kafka_cluster_name: kafka-cluster
 zookeeper_port: 2181
 kafka_port: 9092
 
-# ==============================================================================
 # ECS Settings
-# ==============================================================================
 ecs_cluster_name: PatientManagementCluster
 ecs_cloudmap_namespace: patient-management.local
 ecs_task_cpu: 256
 ecs_task_memory: 512
 ecs_desired_count: 1
 
-# ==============================================================================
 # Service Definitions
-# ==============================================================================
 jwt_secret: "Y2hhVEc3aHJnb0hYTzMyZ2ZqVkpiZ1RkZG93YWxrUkM="
 
 services:
@@ -89,7 +76,7 @@ services:
     has_database: true
     db_name: patient-service-db
     additional_env:
-      BILLING_SERVICE_ADDRESS: billing-service
+      BILLING_SERVICE_ADDRESS: billing-service.patient-management.local
       BILLING_SERVICE_GRPC_PORT: "9001"
 
   - name: api-gateway
@@ -100,15 +87,20 @@ services:
     is_gateway: true
     additional_env:
       SPRING_PROFILES_ACTIVE: prod
-      AUTH_SERVICE_URL: "http://auth-service:4005"
+      AUTH_SERVICE_URL: "http://auth-service.patient-management.local:4005"
+      SPRING_CLOUD_GATEWAY_ROUTES_0_ID: auth-service-route
+      SPRING_CLOUD_GATEWAY_ROUTES_0_URI: "http://auth-service.patient-management.local:4005"
+      SPRING_CLOUD_GATEWAY_ROUTES_0_PREDICATES_0: "Path=/auth/**"
+      SPRING_CLOUD_GATEWAY_ROUTES_0_FILTERS_0: StripPrefix=1
+      SPRING_CLOUD_GATEWAY_ROUTES_1_ID: patient-service-route
+      SPRING_CLOUD_GATEWAY_ROUTES_1_URI: "http://patient-service.patient-management.local:4000"
+      SPRING_CLOUD_GATEWAY_ROUTES_1_PREDICATES_0: "Path=/api/patients/**"
+      SPRING_CLOUD_GATEWAY_ROUTES_1_FILTERS_0: StripPrefix=1
+      SPRING_CLOUD_GATEWAY_ROUTES_1_FILTERS_1: JwtValidation
 
-# ==============================================================================
 # ECR Settings
-# ==============================================================================
 ecr_repository_prefix: "{{ project_name }}"
 
-# ==============================================================================
 # CloudWatch Logs
-# ==============================================================================
 log_retention_days: 1
 log_group_prefix: /ecs
