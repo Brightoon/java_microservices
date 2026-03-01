@@ -97,6 +97,14 @@ services:
       SPRING_CLOUD_GATEWAY_ROUTES_1_PREDICATES_0: "Path=/api/patients/**"
       SPRING_CLOUD_GATEWAY_ROUTES_1_FILTERS_0: StripPrefix=1
       SPRING_CLOUD_GATEWAY_ROUTES_1_FILTERS_1: JwtValidation
+      SPRING_CLOUD_GATEWAY_ROUTES_2_ID: api-docs-patient-route
+      SPRING_CLOUD_GATEWAY_ROUTES_2_URI: "http://patient-service.patient-management.local:4000"
+      SPRING_CLOUD_GATEWAY_ROUTES_2_PREDICATES_0: "Path=/api-docs/patients"
+      SPRING_CLOUD_GATEWAY_ROUTES_2_FILTERS_0: "RewritePath=/api-docs/patients,/v3/api-docs"
+      SPRING_CLOUD_GATEWAY_ROUTES_3_ID: api-docs-auth-route
+      SPRING_CLOUD_GATEWAY_ROUTES_3_URI: "http://auth-service.patient-management.local:4005"
+      SPRING_CLOUD_GATEWAY_ROUTES_3_PREDICATES_0: "Path=/api-docs/auth"
+      SPRING_CLOUD_GATEWAY_ROUTES_3_FILTERS_0: "RewritePath=/api-docs/auth,/v3/api-docs"
 
 # ECR Settings
 ecr_repository_prefix: "{{ project_name }}"
